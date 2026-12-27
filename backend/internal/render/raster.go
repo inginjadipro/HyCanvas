@@ -930,7 +930,7 @@ func (rc *rctx) rasterText(m mat, node map[string]any) {
 			text = ShapeArabic(text, 0, 0)
 		}
 		fam := asStr(style["fontFamily"])
-		wght := int(asNum(asObj(style["axes"])["wght"]))
+		wght := runWeight(style)
 		size := asNum(style["fontSize"])
 		if size == 0 {
 			size = 16
@@ -967,8 +967,8 @@ func (rc *rctx) rasterText(m mat, node map[string]any) {
 		}
 		// Registered real fonts win (glyph-true export); otherwise the embedded
 		// fallback keeps text legible and positioned.
-		wght := int(asNum(asObj(style["axes"])["wght"]))
-		fnt := lookupFont(asStr(style["fontFamily"]), wght)
+		wght := runWeight(style)
+		fnt := lookupFontStyle(asStr(style["fontFamily"]), wght, runItalic(style))
 		if fnt == nil {
 			noteMissingFamily(asStr(style["fontFamily"]))
 			fnt = rc.fallbackFor(wght)
@@ -1166,7 +1166,7 @@ func (rc *rctx) rasterText(m mat, node map[string]any) {
 			src := image.NewUniform(rasterColor(col, rc.alpha))
 			ls := asNum(style["letterSpacing"])
 			fam := asStr(style["fontFamily"])
-			wght := int(asNum(asObj(style["axes"])["wght"]))
+			wght := runWeight(style)
 			size := asNum(style["fontSize"])
 			if size == 0 {
 				size = 16

@@ -20,6 +20,7 @@ import (
 type fontKey struct {
 	family string
 	weight int
+	italic bool
 }
 
 var (
@@ -32,39 +33,61 @@ func normFamily(f string) string {
 	return strings.ToLower(strings.ReplaceAll(f, " ", ""))
 }
 
-// RegisterFont parses and registers font bytes for a family/weight pair.
+// RegisterFont parses and registers the upright face of a family/weight pair.
 func RegisterFont(family string, weight int, data []byte) error {
+	return RegisterFontStyle(family, weight, false, data)
+}
+
+// RegisterFontStyle registers a face for a family/weight pair, upright or
+// italic. An italic face is only used for a run that asks for italic.
+func RegisterFontStyle(family string, weight int, italic bool, data []byte) error {
 	f, err := opentype.Parse(data)
 	if err != nil {
 		return err
 	}
 	fontMu.Lock()
 	defer fontMu.Unlock()
-	fontReg[fontKey{normFamily(family), weight}] = f
+	fontReg[fontKey{normFamily(family), weight, italic}] = f
 	return nil
 }
 
-// lookupFont returns the registered font nearest in weight for the family, or
-// nil when the family has no registered faces (caller falls back). A family
-// built into the binary (stockfonts.go) is registered on first use.
+// lookupFont returns the upright face nearest in weight for the family, or nil
+// when the family has no registered faces (caller falls back). A family built
+// into the binary (stockfonts.go) is registered on first use.
 func lookupFont(family string, weight int) *opentype.Font {
-	if f := lookupRegistered(family, weight); f != nil {
+	return lookupFontStyle(family, weight, false)
+}
+
+// lookupFontStyle picks a face for family, weight and style. An italic request
+// uses an italic face of the family when one is registered. Otherwise it falls
+// back to the upright face: the renderer does not slant glyphs itself, so a
+// missing italic face draws upright, and the caller can see that from the face.
+func lookupFontStyle(family string, weight int, italic bool) *opentype.Font {
+	if f := lookupRegistered(family, weight, italic); f != nil {
 		return f
 	}
 	if family != "" && loadStockFamily(family) {
-		return lookupRegistered(family, weight)
+		if f := lookupRegistered(family, weight, italic); f != nil {
+			return f
+		}
+		return lookupRegistered(family, weight, false)
+	}
+	if italic {
+		return lookupRegistered(family, weight, false)
 	}
 	return nil
 }
 
-func lookupRegistered(family string, weight int) *opentype.Font {
+// lookupRegistered returns the registered face of the given style nearest in
+// weight, or nil when none is registered for the family.
+func lookupRegistered(family string, weight int, italic bool) *opentype.Font {
 	fontMu.RLock()
 	defer fontMu.RUnlock()
 	fam := normFamily(family)
 	var best *opentype.Font
 	bestDist := 1 << 30
 	for k, f := range fontReg {
-		if k.family != fam {
+		if k.family != fam || k.italic != italic {
 			continue
 		}
 		d := k.weight - weight
@@ -158,19 +181,57 @@ func LoadFontDir(dir string) (int, []error) {
 			continue
 		}
 		base := strings.TrimSuffix(e.Name(), filepath.Ext(e.Name()))
-		family, weight := base, 400
-		if i := strings.LastIndex(base, "-"); i > 0 {
-			if w, convErr := strconv.Atoi(base[i+1:]); convErr == nil {
-				family, weight = base[:i], w
-			}
-		}
-		if err := RegisterFont(family, weight, data); err != nil {
+		family, weight, italic := parseFontFileName(base)
+		if err := RegisterFontStyle(family, weight, italic, data); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", e.Name(), err))
 			continue
 		}
 		n++
 	}
 	return n, errs
+}
+
+// parseFontFileName reads "Family", "Family-Weight", "Family-Italic" and
+// "Family-Italic-Weight" (the file name without its extension). Weight defaults
+// to 400 and italic to false. Family names may contain hyphens.
+func parseFontFileName(base string) (family string, weight int, italic bool) {
+	parts := strings.Split(base, "-")
+	weight = 400
+	if n := len(parts); n > 1 {
+		if w, err := strconv.Atoi(parts[n-1]); err == nil {
+			weight = w
+			parts = parts[:n-1]
+		}
+	}
+	if n := len(parts); n > 1 && strings.EqualFold(parts[n-1], "italic") {
+		italic = true
+		parts = parts[:n-1]
+	}
+	return strings.Join(parts, "-"), weight, italic
+}
+
+// runWeight returns the weight a run asks for. axes.wght wins when set (the
+// editor's variable-font axis); otherwise fontWeight, which the editor writes
+// for every run. Zero means no weight was asked for.
+func runWeight(style map[string]any) int {
+	if w := asNum(asObj(style["axes"])["wght"]); w > 0 {
+		return int(w)
+	}
+	return int(asNum(style["fontWeight"]))
+}
+
+// runItalic reports whether a run asks for an italic face: fontStyle naming
+// italic or oblique (the editor writes "Italic"), the italic flag, or the ital
+// axis at 0.5 or more.
+func runItalic(style map[string]any) bool {
+	s := strings.ToLower(asStr(style["fontStyle"]))
+	if strings.Contains(s, "italic") || strings.Contains(s, "oblique") {
+		return true
+	}
+	if asBool(style["italic"]) {
+		return true
+	}
+	return asNum(asObj(style["axes"])["ital"]) >= 0.5
 }
 
 // faceCovering builds a face for r at the given size, falling back across the

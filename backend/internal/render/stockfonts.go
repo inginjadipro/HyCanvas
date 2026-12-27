@@ -88,7 +88,7 @@ func loadStockFamily(family string) bool {
 	stockDone[fam] = true
 	for _, f := range faces {
 		fontMu.RLock()
-		_, have := fontReg[fontKey{fam, f.weight}]
+		_, have := fontReg[fontKey{fam, f.weight, false}]
 		fontMu.RUnlock()
 		if have {
 			continue
